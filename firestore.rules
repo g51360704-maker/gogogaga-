@@ -1,0 +1,363 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isBootstrappedAdmin() {
+      return isSignedIn() &&
+             'email' in request.auth.token &&
+             'email_verified' in request.auth.token &&
+             request.auth.token.email == 't23917293@gmail.com' &&
+             request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() ||
+             (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isNotBanned() {
+      return isSignedIn() && (
+        !exists(/databases/$(database)/documents/users/$(request.auth.uid)) ||
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status != 'banned'
+      );
+    }
+
+    // --- Validation Helpers ---
+    function isValidUserAccount(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+             (!('bio' in data) || (data.bio is string && data.bio.size() <= 200)) &&
+             (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 600)) &&
+             data.role in ['user', 'admin'] &&
+             data.status in ['active', 'banned'] &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidPublicProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+             (!('bio' in data) || (data.bio is string && data.bio.size() <= 200)) &&
+             (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 600)) &&
+             data.role in ['user', 'admin'] &&
+             data.status in ['active', 'banned'] &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidAdminGrant(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.grantedBy is string && data.grantedBy.size() >= 1 && data.grantedBy.size() <= 128 &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time;
+    }
+
+    function isValidVideo(data) {
+      return data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 60 &&
+             (!('authorAvatarUrl' in data) || (data.authorAvatarUrl is string && data.authorAvatarUrl.size() <= 600)) &&
+             data.videoUrl is string && data.videoUrl.size() >= 1 && data.videoUrl.size() <= 1000 &&
+             data.originalFormat is string && data.originalFormat.size() >= 1 && data.originalFormat.size() <= 20 &&
+             data.transcodedFormat == 'mp4' &&
+             data.fileSizeBytes is int && data.fileSizeBytes >= 0 &&
+             data.durationMs is int && data.durationMs >= 0 &&
+             data.caption is string && data.caption.size() <= 300 &&
+             data.hashtags is list && data.hashtags.size() <= 10 &&
+             (data.hashtags.size() == 0 || (data.hashtags[0] is string && data.hashtags[0].size() <= 40)) &&
+             data.likesCount is int && data.likesCount >= 0 &&
+             data.commentsCount is int && data.commentsCount >= 0 &&
+             data.savesCount is int && data.savesCount >= 0 &&
+             data.status in ['active', 'removed'] &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidInteraction(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.videoId is string && data.videoId.size() >= 1 && data.videoId.size() <= 128 &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time;
+    }
+
+    function isValidComment(data) {
+      return data.videoId is string && data.videoId.size() >= 1 && data.videoId.size() <= 128 &&
+             data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 60 &&
+             (!('authorAvatarUrl' in data) || (data.authorAvatarUrl is string && data.authorAvatarUrl.size() <= 600)) &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 300 &&
+             data.status in ['active', 'removed'] &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time;
+    }
+
+    // --- 1. Private User Accounts (PII isolated to owner & admin) ---
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidUserAccount(incoming()) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().status == 'active' &&
+                       (incoming().role == 'user' || (incoming().role == 'admin' && isAdmin())) &&
+                       incoming().keys().hasAll(['userId', 'email', 'displayName', 'role', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'email', 'displayName', 'bio', 'avatarUrl', 'role', 'status', 'createdAt', 'updatedAt']);
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidUserAccount(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (isAdmin() &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['role', 'status', 'updatedAt'])) ||
+                         (request.auth.uid == userId &&
+                          isNotBanned() &&
+                          incoming().email == existing().email &&
+                          incoming().role == existing().role &&
+                          incoming().status == existing().status &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'bio', 'avatarUrl', 'updatedAt']))
+                       );
+
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // --- 2. Public Creator Profiles (no PII) ---
+    match /public_profiles/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if isSignedIn() && (isAdmin() || resource.data.status == 'active');
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidPublicProfile(incoming()) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().status == 'active' &&
+                       (incoming().role == 'user' || (incoming().role == 'admin' && isAdmin())) &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'role', 'status', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'bio', 'avatarUrl', 'role', 'status', 'updatedAt']);
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidPublicProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       (
+                         (isAdmin() &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['role', 'status', 'updatedAt'])) ||
+                         (request.auth.uid == userId &&
+                          isNotBanned() &&
+                          incoming().role == existing().role &&
+                          incoming().status == existing().status &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'bio', 'avatarUrl', 'updatedAt']))
+                       );
+
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // --- 3. Admin Grants (Admin-only write) ---
+    match /admins/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() &&
+                               isValidId(userId) &&
+                               isValidAdminGrant(incoming()) &&
+                               incoming().userId == userId &&
+                               incoming().keys().hasAll(['userId', 'grantedBy', 'createdAt']) &&
+                               incoming().keys().hasOnly(['userId', 'grantedBy', 'createdAt']);
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // --- 4. Videos ---
+    match /videos/{videoId} {
+      allow get: if isSignedIn() && isValidId(videoId) && (isAdmin() || resource.data.status == 'active');
+      allow list: if isSignedIn() && (isAdmin() || resource.data.status == 'active');
+
+      allow create: if isSignedIn() &&
+                       isValidId(videoId) &&
+                       isValidVideo(incoming()) &&
+                       incoming().authorId == request.auth.uid &&
+                       incoming().status == 'active' &&
+                       incoming().likesCount == 0 &&
+                       incoming().commentsCount == 0 &&
+                       incoming().savesCount == 0 &&
+                       incoming().keys().hasAll(['authorId', 'authorName', 'videoUrl', 'originalFormat', 'transcodedFormat', 'fileSizeBytes', 'durationMs', 'caption', 'hashtags', 'likesCount', 'commentsCount', 'savesCount', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['authorId', 'authorName', 'authorAvatarUrl', 'videoUrl', 'originalFormat', 'transcodedFormat', 'fileSizeBytes', 'durationMs', 'caption', 'hashtags', 'likesCount', 'commentsCount', 'savesCount', 'status', 'createdAt', 'updatedAt']) &&
+                       isNotBanned();
+
+      allow update: if isSignedIn() &&
+                       isValidId(videoId) &&
+                       isValidVideo(incoming()) &&
+                       incoming().authorId == existing().authorId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Tier 1: Admin moderation (remove/restore or edit)
+                         (isAdmin() &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'caption', 'hashtags', 'updatedAt'])) ||
+                         // Tier 2: Owner metadata edit (cannot tamper with counters or status)
+                         (existing().authorId == request.auth.uid &&
+                          isNotBanned() &&
+                          incoming().status == existing().status &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['caption', 'hashtags', 'updatedAt'])) ||
+                         // Tier 3a: Atomic Like/Unlike counter sync
+                         (existing().status == 'active' &&
+                          isNotBanned() &&
+                          incoming().status == existing().status &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt']) &&
+                          (
+                            (incoming().likesCount == existing().likesCount + 1 &&
+                             existsAfter(/databases/$(database)/documents/likes/$(request.auth.uid + '_' + videoId))) ||
+                            (incoming().likesCount == existing().likesCount - 1 &&
+                             !existsAfter(/databases/$(database)/documents/likes/$(request.auth.uid + '_' + videoId)))
+                          )) ||
+                         // Tier 3b: Atomic Save/Unsave counter sync
+                         (existing().status == 'active' &&
+                          isNotBanned() &&
+                          incoming().status == existing().status &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['savesCount', 'updatedAt']) &&
+                          (
+                            (incoming().savesCount == existing().savesCount + 1 &&
+                             existsAfter(/databases/$(database)/documents/saves/$(request.auth.uid + '_' + videoId))) ||
+                            (incoming().savesCount == existing().savesCount - 1 &&
+                             !existsAfter(/databases/$(database)/documents/saves/$(request.auth.uid + '_' + videoId)))
+                          )) ||
+                         // Tier 3c: Comment counter increment
+                         (existing().status == 'active' &&
+                          isNotBanned() &&
+                          incoming().status == existing().status &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['commentsCount', 'updatedAt']) &&
+                          incoming().commentsCount == existing().commentsCount + 1)
+                       );
+
+      allow delete: if isSignedIn() &&
+                       isValidId(videoId) &&
+                       (isAdmin() || (resource.data.authorId == request.auth.uid && isNotBanned()));
+    }
+
+    // --- 5. Likes ({userId}_{videoId}) ---
+    match /likes/{likeId} {
+      allow get: if isSignedIn() &&
+                    isValidId(likeId) &&
+                    (isAdmin() ||
+                     likeId.matches('^' + request.auth.uid + '_[a-zA-Z0-9_\\-]+$') ||
+                     (resource != null && resource.data.userId == request.auth.uid));
+
+      allow list: if isSignedIn() && (isAdmin() || resource.data.userId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(likeId) &&
+                       isValidInteraction(incoming()) &&
+                       incoming().userId == request.auth.uid &&
+                       likeId == (request.auth.uid + '_' + incoming().videoId) &&
+                       incoming().keys().hasAll(['userId', 'videoId', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'videoId', 'createdAt']) &&
+                       isNotBanned() &&
+                       exists(/databases/$(database)/documents/videos/$(incoming().videoId)) &&
+                       getAfter(/databases/$(database)/documents/videos/$(incoming().videoId)).data.likesCount ==
+                         get(/databases/$(database)/documents/videos/$(incoming().videoId)).data.likesCount + 1;
+
+      allow update: if false;
+
+      allow delete: if isSignedIn() &&
+                       isValidId(likeId) &&
+                       (isAdmin() ||
+                        (resource.data.userId == request.auth.uid &&
+                         isNotBanned() &&
+                         (!exists(/databases/$(database)/documents/videos/$(resource.data.videoId)) ||
+                          getAfter(/databases/$(database)/documents/videos/$(resource.data.videoId)).data.likesCount ==
+                            get(/databases/$(database)/documents/videos/$(resource.data.videoId)).data.likesCount - 1)));
+    }
+
+    // --- 6. Saves ({userId}_{videoId}) ---
+    match /saves/{saveId} {
+      allow get: if isSignedIn() &&
+                    isValidId(saveId) &&
+                    (isAdmin() ||
+                     saveId.matches('^' + request.auth.uid + '_[a-zA-Z0-9_\\-]+$') ||
+                     (resource != null && resource.data.userId == request.auth.uid));
+
+      allow list: if isSignedIn() && (isAdmin() || resource.data.userId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(saveId) &&
+                       isValidInteraction(incoming()) &&
+                       incoming().userId == request.auth.uid &&
+                       saveId == (request.auth.uid + '_' + incoming().videoId) &&
+                       incoming().keys().hasAll(['userId', 'videoId', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'videoId', 'createdAt']) &&
+                       isNotBanned() &&
+                       exists(/databases/$(database)/documents/videos/$(incoming().videoId)) &&
+                       getAfter(/databases/$(database)/documents/videos/$(incoming().videoId)).data.savesCount ==
+                         get(/databases/$(database)/documents/videos/$(incoming().videoId)).data.savesCount + 1;
+
+      allow update: if false;
+
+      allow delete: if isSignedIn() &&
+                       isValidId(saveId) &&
+                       (isAdmin() ||
+                        (resource.data.userId == request.auth.uid &&
+                         isNotBanned() &&
+                         (!exists(/databases/$(database)/documents/videos/$(resource.data.videoId)) ||
+                          getAfter(/databases/$(database)/documents/videos/$(resource.data.videoId)).data.savesCount ==
+                            get(/databases/$(database)/documents/videos/$(resource.data.videoId)).data.savesCount - 1)));
+    }
+
+    // --- 7. Comments ---
+    match /comments/{commentId} {
+      allow get: if isSignedIn() && isValidId(commentId) && (isAdmin() || resource.data.status == 'active');
+      allow list: if isSignedIn() && (isAdmin() || (resource.data.status == 'active' && resource.data.videoId is string));
+
+      allow create: if isSignedIn() &&
+                       isValidId(commentId) &&
+                       isValidComment(incoming()) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().status == 'active' &&
+                       incoming().keys().hasAll(['videoId', 'userId', 'authorName', 'text', 'status', 'createdAt']) &&
+                       incoming().keys().hasOnly(['videoId', 'userId', 'authorName', 'authorAvatarUrl', 'text', 'status', 'createdAt']) &&
+                       isNotBanned() &&
+                       exists(/databases/$(database)/documents/videos/$(incoming().videoId)) &&
+                       getAfter(/databases/$(database)/documents/videos/$(incoming().videoId)).data.commentsCount ==
+                         get(/databases/$(database)/documents/videos/$(incoming().videoId)).data.commentsCount + 1;
+
+      allow update: if isSignedIn() &&
+                       isValidId(commentId) &&
+                       isValidComment(incoming()) &&
+                       isAdmin() &&
+                       incoming().userId == existing().userId &&
+                       incoming().videoId == existing().videoId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'text']);
+
+      allow delete: if isSignedIn() && isValidId(commentId) && (isAdmin() || resource.data.userId == request.auth.uid);
+    }
+  }
+}

@@ -1,0 +1,154 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Private user account with role-based access control and PII email.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID" },
+        "email": { "type": "string", "description": "User email (owner and admin readable only)" },
+        "displayName": { "type": "string", "description": "Creator display name" },
+        "bio": { "type": "string", "description": "Short creator biography" },
+        "avatarUrl": { "type": "string", "description": "Avatar URL or preset avatar key" },
+        "role": { "type": "string", "enum": ["user", "admin"], "description": "RBAC role" },
+        "status": { "type": "string", "enum": ["active", "banned"], "description": "Account status" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
+      },
+      "required": ["userId", "email", "displayName", "role", "status", "createdAt", "updatedAt"]
+    },
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "Publicly readable creator profile without email or PII.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID" },
+        "displayName": { "type": "string", "description": "Creator display name" },
+        "bio": { "type": "string", "description": "Creator biography" },
+        "avatarUrl": { "type": "string", "description": "Avatar URL or preset avatar key" },
+        "role": { "type": "string", "enum": ["user", "admin"], "description": "Display badge role" },
+        "status": { "type": "string", "enum": ["active", "banned"], "description": "Account status" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
+      },
+      "required": ["userId", "displayName", "role", "status", "updatedAt"]
+    },
+    "AdminGrant": {
+      "title": "AdminGrant",
+      "description": "Admin role grant marker document.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Granted admin UID" },
+        "grantedBy": { "type": "string", "description": "Admin UID who granted access" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "grantedBy", "createdAt"]
+    },
+    "Video": {
+      "title": "Video",
+      "description": "Short-form vertical video clip metadata with transcoded MP4 info and counters.",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string", "description": "Uploader UID" },
+        "authorName": { "type": "string", "description": "Uploader display name" },
+        "authorAvatarUrl": { "type": "string", "description": "Uploader avatar" },
+        "videoUrl": { "type": "string", "description": "Local transcoded MP4 file URI or HTTPS MP4 URL" },
+        "originalFormat": { "type": "string", "description": "Original container extension (mp4, mov, avi, mkv, webm)" },
+        "transcodedFormat": { "type": "string", "description": "Standardized output format (mp4)" },
+        "fileSizeBytes": { "type": "integer", "description": "Transcoded MP4 file size in bytes" },
+        "durationMs": { "type": "integer", "description": "Video duration in milliseconds" },
+        "caption": { "type": "string", "description": "Video caption text" },
+        "hashtags": { "type": "array", "description": "Up to 10 hashtags" },
+        "likesCount": { "type": "integer", "description": "Real-time like count" },
+        "commentsCount": { "type": "integer", "description": "Real-time comment count" },
+        "savesCount": { "type": "integer", "description": "Real-time save/bookmark count" },
+        "status": { "type": "string", "enum": ["active", "removed"], "description": "Moderation status" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
+      },
+      "required": [
+        "authorId",
+        "authorName",
+        "videoUrl",
+        "originalFormat",
+        "transcodedFormat",
+        "fileSizeBytes",
+        "durationMs",
+        "caption",
+        "hashtags",
+        "likesCount",
+        "commentsCount",
+        "savesCount",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Like": {
+      "title": "Like",
+      "description": "Atomic user like record keyed by {userId}_{videoId}.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "User UID" },
+        "videoId": { "type": "string", "description": "Target Video ID" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "videoId", "createdAt"]
+    },
+    "Save": {
+      "title": "Save",
+      "description": "Atomic user bookmark record keyed by {userId}_{videoId}.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "User UID" },
+        "videoId": { "type": "string", "description": "Target Video ID" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "videoId", "createdAt"]
+    },
+    "Comment": {
+      "title": "Comment",
+      "description": "Video comment authored by a signed-in non-banned user.",
+      "type": "object",
+      "properties": {
+        "videoId": { "type": "string", "description": "Target Video ID" },
+        "userId": { "type": "string", "description": "Comment author UID" },
+        "authorName": { "type": "string", "description": "Comment author display name" },
+        "authorAvatarUrl": { "type": "string", "description": "Comment author avatar" },
+        "text": { "type": "string", "description": "Comment text" },
+        "status": { "type": "string", "enum": ["active", "removed"], "description": "Moderation status" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["videoId", "userId", "authorName", "text", "status", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Private user account documents (PII email isolated to owner and admin)."
+    },
+    "/public_profiles/{userId}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "Public creator profiles without PII."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminGrant" },
+      "description": "Explicit admin grants checked by security rules."
+    },
+    "/videos/{videoId}": {
+      "schema": { "$ref": "#/entities/Video" },
+      "description": "Uploaded short-form videos and live engagement counters."
+    },
+    "/likes/{likeId}": {
+      "schema": { "$ref": "#/entities/Like" },
+      "description": "User likes keyed deterministically as {userId}_{videoId}."
+    },
+    "/saves/{saveId}": {
+      "schema": { "$ref": "#/entities/Save" },
+      "description": "User saved/bookmarked clips keyed deterministically as {userId}_{videoId}."
+    },
+    "/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/Comment" },
+      "description": "Comments on short-form videos."
+    }
+  }
+}
